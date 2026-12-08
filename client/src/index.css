@@ -1,0 +1,178 @@
+@import "tailwindcss";
+
+@theme {
+  --color-canvas: #F5F6FA;
+  --color-surface: #FFFFFF;
+  --color-surface-muted: #F0F1F7;
+  --color-ink: #222026;
+  --color-ink-muted: #6E6C78;
+  --color-ink-subtle: #9A98A6;
+  --color-rail: #222026;
+  --color-rail-item: #322F38;
+  --color-accent: #877FC1;
+  --color-accent-hover: #736AB4;
+  --color-accent-soft: #D8D3F5;
+  --color-warm-tint: #FBF2EB;
+  --color-line: #E7E7F0;
+  --font-sans: 'Plus Jakarta Sans', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+@layer base {
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+  }
+
+  button,
+  a[href],
+  select,
+  input[type="checkbox"],
+  input[type="radio"],
+  label[for] {
+    cursor: pointer;
+  }
+
+  button:disabled,
+  input:disabled,
+  select:disabled {
+    cursor: not-allowed;
+  }
+
+  :focus-visible {
+    outline: 3px solid #877FC1;
+    outline-offset: 2px;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Diagonal Hatched Bar matching Zona Pro Reference */
+.hatched-bar {
+  background-color: #36333D;
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(255, 255, 255, 0.24) 0,
+    rgba(255, 255, 255, 0.24) 2px,
+    transparent 2px,
+    transparent 6px
+  );
+}
+
+.card-gradient-warm {
+  background: linear-gradient(135deg, #7E86BD 0%, #B9A6B5 55%, #E5C5B2 100%);
+}
+
+#print-area {
+  display: none;
+}
+
+.slip-thermal {
+  width: 76mm;
+  background: #FFFFFF;
+  color: #111111;
+  padding: 12px;
+  border: 1px solid #DCDCE5;
+  font-family: 'Segoe UI', Arial, sans-serif;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.slip-a4 {
+  width: 100%;
+  max-width: 680px;
+  background: #FFFFFF;
+  color: #111111;
+  padding: 24px;
+  border: 1px solid #DCDCE5;
+  font-family: var(--font-sans);
+  font-size: 13px;
+}
+
+.slip-divider {
+  border: none;
+  border-top: 1px dashed #999999;
+  margin: 8px 0;
+}
+
+.slip-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 12px;
+}
+
+.slip-table th,
+.slip-table td {
+  border: 1px solid #CCCCCC;
+  padding: 7px 8px;
+  text-align: left;
+  font-size: 12px;
+}
+
+.slip-table th {
+  background: #F4F4F8;
+}
+
+.slip-signatures {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 24px;
+  margin-top: 28px;
+  text-align: center;
+}
+
+.slip-sign-line {
+  margin-top: 46px;
+  border-top: 1px solid #333333;
+  padding-top: 4px;
+  font-size: 12px;
+}
+
+@media print {
+  @page {
+    margin: 8mm;
+  }
+
+  html,
+  body {
+    background: #FFFFFF !important;
+    color: #000000 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  #print-area {
+    display: block !important;
+  }
+
+  .slip-thermal {
+    width: 72mm !important;
+    border: none !important;
+    padding: 0 !important;
+    margin: 0 auto !important;
+    font-size: 11pt !important;
+  }
+
+  .slip-a4 {
+    width: 100% !important;
+    max-width: 100% !important;
+    border: none !important;
+    padding: 0 !important;
+    font-size: 11pt !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}

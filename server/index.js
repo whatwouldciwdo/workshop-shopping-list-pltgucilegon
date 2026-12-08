@@ -1,0 +1,371 @@
+require('dotenv').config();
+const fs = require('fs');
+const http = require('http');
+const os = require('os');
+const path = require('path');
+const express = require('express');
+const { Server } = require('socket.io');
+const db = require('./db');
+
+const app = express();
+const httpServer = http.createServer(app);
+const io = new Server(httpServer, {
+  cors: {
+    origin: '*',
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']
+  }
+});
+
+const PORT = Number.parseInt(process.env.PORT, 10) || 3000;
+const DIST_DIR = path.join(__dirname, '..', 'dist');
+
+app.use(express.json({ limit: '1mb' }));
+
+if (fs.existsSync(DIST_DIR)) {
+  app.use(express.static(DIST_DIR));
+}
+
+io.on('connection', (socket) => {
+  socket.emit('connected', { ok: true, time: new Date().toISOString() });
+});
+
+function getLanAddresses() {
+  const nets = os.networkInterfaces();
+  const addresses = [];
+  for (const name of Object.keys(nets)) {
+    for (const net of nets[name] || []) {
+      if (net.family === 'IPv4' && !net.internal) {
+        addresses.push({ interface: name, address: net.address });
+      }
+    }
+  }
+  return addresses;
+}
+
+app.get('/api/info', async (req, res) => {
+  try {
+    const ips = getLanAddresses();
+    const primaryIp = ips.length > 0 ? ips[0].address : 'localhost';
+    res.json({
+      port: PORT,
+      lan_addresses: ips,
+      urls: {
+        kiosk: `http://${primaryIp}:${PORT}/#kiosk`,
+        standby: `http://${primaryIp}:${PORT}/#standby`,
+        admin: `http://${primaryIp}:${PORT}/#admin`
+      },
+      connected_clients: io.engine.clientsCount,
+      stats: await db.getStats()
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Catalog endpoints
+app.get('/api/items', async (req, res) => {
+  try {
+    const items = await db.listItems({
+      type: req.query.type,
+      q: req.query.q,
+      includeInactive: req.query.includeInactive === '1'
+    });
+    res.json({ items });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/items', async (req, res) => {
+  const { code, name, type, category, rack_location, unit } = req.body || {};
+  if (!code || !name || !type || !category || !rack_location || !unit) {
+    return res.status(400).json({ error: 'Kode, nama, tipe, kategori, lokasi rak, dan satuan wajib diisi.' });
+  }
+  if (type !== 'TOOLS' && type !== 'MATERIAL') {
+    return res.status(400).json({ error: 'Tipe harus TOOLS atau MATERIAL.' });
+  }
+  try {
+    const created = await db.createItem(req.body);
+    io.emit('catalog_updated', { action: 'created', item: created });
+    res.status(201).json({ item: created });
+  } catch (err) {
+    if (err.code === '23505') {
+      return res.status(409).json({ error: `Kode barang "${String(code).toUpperCase()}" sudah digunakan.` });
+    }
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.put('/api/items/:id', async (req, res) => {
+  try {
+    if (req.body.type && req.body.type !== 'TOOLS' && req.body.type !== 'MATERIAL') {
+      return res.status(400).json({ error: 'Tipe harus TOOLS atau MATERIAL.' });
+    }
+    const updated = await db.updateItem(req.params.id, req.body || {});
+    if (!updated) {
+      return res.status(404).json({ error: 'Barang tidak ditemukan.' });
+    }
+    io.emit('catalog_updated', { action: 'updated', item: updated });
+    res.json({ item: updated });
+  } catch (err) {
+    if (err.code === '23505') {
+      return res.status(409).json({ error: 'Kode barang sudah digunakan oleh item lain.' });
+    }
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.delete('/api/items/:id', async (req, res) => {
+  try {
+    const deleted = await db.deleteItem(req.params.id);
+    if (!deleted) {
+      return res.status(404).json({ error: 'Barang tidak ditemukan.' });
+    }
+    io.emit('catalog_updated', { action: 'deleted', id: Number(req.params.id) });
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Requests / Shopping List endpoints
+app.get('/api/requests', async (req, res) => {
+  try {
+    const [requests, stats] = await Promise.all([
+      db.listRequests({
+        mode: req.query.mode,
+        status: req.query.status,
+        q: req.query.q,
+        today: req.query.today
+      }),
+      db.getStats()
+    ]);
+    res.json({ requests, stats });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/requests', async (req, res) => {
+  const { mode, requester_name, department, items } = req.body || {};
+  if (mode !== 'SELF_PICKUP' && mode !== 'REQUEST') {
+    return res.status(400).json({ error: 'Mode transaksi harus SELF_PICKUP atau REQUEST.' });
+  }
+  if (!requester_name || !String(requester_name).trim()) {
+    return res.status(400).json({ error: 'Nama pemohon wajib diisi.' });
+  }
+  if (!department || !String(department).trim()) {
+    return res.status(400).json({ error: 'Bidang / Tim wajib dipilih atau diisi.' });
+  }
+  if (!Array.isArray(items) || items.length === 0) {
+    return res.status(400).json({ error: 'Pilih minimal 1 tools atau material ke dalam shopping list.' });
+  }
+
+  try {
+    const created = await db.createRequest(req.body);
+    const stats = await db.getStats();
+    io.emit('request_created', { request: created, stats });
+    io.emit('catalog_updated', { action: 'stock_adjusted' });
+    if (created.items.some((i) => i.item_type === 'TOOLS')) {
+      io.emit('loans_updated', { action: 'borrowed', stats });
+    }
+    res.status(201).json({ request: created, stats });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.patch('/api/requests/:id/status', async (req, res) => {
+  const { status } = req.body || {};
+  const validStatuses = ['DICETAK', 'MENUNGGU', 'DISIAPKAN', 'SIAP_DIAMBIL', 'SELESAI', 'DIBATALKAN'];
+  if (!validStatuses.includes(status)) {
+    return res.status(400).json({ error: 'Status tidak valid.' });
+  }
+
+  try {
+    const result = await db.updateRequestStatus(req.params.id, status);
+    if (result.error === 'NOT_FOUND') {
+      return res.status(404).json({ error: 'Transaksi tidak ditemukan.' });
+    }
+    if (result.error === 'INVALID_TRANSITION') {
+      return res.status(400).json({
+        error: `Status tidak dapat diubah dari ${result.current} ke ${status}.`
+      });
+    }
+    const stats = await db.getStats();
+    io.emit('request_updated', { request: result.data, stats });
+    if (status === 'DIBATALKAN') {
+      io.emit('catalog_updated', { action: 'stock_restored' });
+      io.emit('loans_updated', { action: 'cancelled', stats });
+    }
+    res.json({ request: result.data, stats });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.patch('/api/requests/:id/items/:itemId/check', async (req, res) => {
+  try {
+    const updated = await db.toggleRequestItemCheck(req.params.id, req.params.itemId, Boolean(req.body?.checked));
+    if (!updated) {
+      return res.status(404).json({ error: 'Item request tidak ditemukan.' });
+    }
+    const stats = await db.getStats();
+    io.emit('request_updated', { request: updated, stats });
+    res.json({ request: updated, stats });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Tool Loan & Return endpoints
+app.get('/api/loans', async (req, res) => {
+  try {
+    const [loans, stats] = await Promise.all([
+      db.listToolLoans({
+        status: req.query.status || 'ACTIVE',
+        q: req.query.q
+      }),
+      db.getStats()
+    ]);
+    res.json({ loans, stats });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/loans/:requestItemId/self-return', async (req, res) => {
+  try {
+    const result = await db.requestSelfReturn(req.params.requestItemId, req.body?.notes);
+    if (result.error === 'NOT_FOUND') {
+      return res.status(404).json({ error: 'Data peminjaman tools tidak ditemukan.' });
+    }
+    if (result.error === 'INVALID_LOAN') {
+      return res.status(400).json({ error: 'Item ini bukan pinjaman tools aktif.' });
+    }
+    if (result.error === 'ALREADY_REPORTED') {
+      return res.status(400).json({ error: 'Pengembalian tools ini sudah dilaporkan atau sudah selesai.' });
+    }
+
+    const stats = await db.getStats();
+    io.emit('loans_updated', { action: 'self_return', loan: result.data, stats });
+    res.json({ loan: result.data, stats });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/loans/:requestItemId/verify-return', async (req, res) => {
+  try {
+    const { qty, condition, notes } = req.body || {};
+    const result = await db.verifyToolReturn(req.params.requestItemId, { qty, condition, notes });
+    if (result.error === 'NOT_FOUND') {
+      return res.status(404).json({ error: 'Data peminjaman tools tidak ditemukan.' });
+    }
+    if (result.error === 'INVALID_LOAN' || result.error === 'ALREADY_CLOSED') {
+      return res.status(400).json({ error: 'Pinjaman tools ini sudah selesai atau dibatalkan.' });
+    }
+    if (result.error === 'INVALID_CONDITION') {
+      return res.status(400).json({ error: 'Kondisi pengembalian harus BAIK, RUSAK, atau HILANG.' });
+    }
+    if (result.error === 'INVALID_QTY') {
+      return res.status(400).json({ error: `Jumlah pengembalian harus antara 1 dan ${result.remaining}.` });
+    }
+
+    const stats = await db.getStats();
+    io.emit('loans_updated', { action: 'verified_return', loan: result.data, stats });
+    io.emit('request_updated', { stats });
+    if (result.restored_stock) {
+      io.emit('catalog_updated', { action: 'stock_restored' });
+    }
+    res.json({ loan: result.data, stats });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/requests/export.csv', async (req, res) => {
+  try {
+    const rows = await db.listRequests({
+      mode: req.query.mode,
+      status: req.query.status,
+      q: req.query.q,
+      today: req.query.today
+    });
+
+    const escapeCsv = (v) => {
+      const s = String(v ?? '');
+      if (s.includes(',') || s.includes('"') || s.includes('\n')) {
+        return `"${s.replace(/"/g, '""')}"`;
+      }
+      return s;
+    };
+
+    const header = [
+      'Kode Transaksi',
+      'Waktu',
+      'Mode',
+      'Status',
+      'Nama Pemohon',
+      'Bidang / Tim',
+      'No. WO',
+      'Catatan',
+      'Daftar Barang'
+    ].join(',');
+
+    const lines = rows.map((r) => {
+      const itemsText = r.items
+        .map((it) => `${it.item_code} ${it.item_name} (${it.qty} ${it.unit} - ${it.rack_location})`)
+        .join('; ');
+      return [
+        escapeCsv(r.request_code),
+        escapeCsv(new Date(r.created_at).toLocaleString('id-ID')),
+        escapeCsv(r.mode === 'SELF_PICKUP' ? 'Ambil Sendiri' : 'Kirim Request'),
+        escapeCsv(r.status),
+        escapeCsv(r.requester_name),
+        escapeCsv(r.department),
+        escapeCsv(r.work_order),
+        escapeCsv(r.notes),
+        escapeCsv(itemsText)
+      ].join(',');
+    });
+
+    const csv = '\uFEFF' + [header, ...lines].join('\r\n');
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="workshop-shopping-list-${new Date().toISOString().slice(0, 10)}.csv"`
+    );
+    res.send(csv);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// SPA fallback for built React app
+app.use((req, res, next) => {
+  if (req.method !== 'GET' || req.path.startsWith('/api/') || req.path.startsWith('/socket.io/')) {
+    return next();
+  }
+  const indexHtml = path.join(DIST_DIR, 'index.html');
+  if (fs.existsSync(indexHtml)) {
+    return res.sendFile(indexHtml);
+  }
+  return res.status(503).send('Frontend belum di-build. Jalankan "npm run build" atau "npm run dev:client".');
+});
+
+async function start() {
+  await db.initDb();
+  httpServer.listen(PORT, '0.0.0.0', () => {
+    const ips = getLanAddresses();
+    console.log(`PLTGU Cilegon Workshop Shopping List (PostgreSQL + Socket.IO) berjalan di http://localhost:${PORT}`);
+    for (const ip of ips) {
+      console.log(`  LAN (${ip.interface}): http://${ip.address}:${PORT}`);
+    }
+  });
+}
+
+start().catch((err) => {
+  console.error('Gagal inisialisasi PostgreSQL atau server:', err);
+  process.exit(1);
+});
