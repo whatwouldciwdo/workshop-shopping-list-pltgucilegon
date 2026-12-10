@@ -1,7 +1,46 @@
 import { io, Socket } from 'socket.io-client';
-import type { PrintFormat, RequestStatus } from '../types';
+import type { KioskUser, PrintFormat, RequestStatus } from '../types';
 
 const STORAGE_KEY_FORMAT = 'pltgu_workshop_print_format';
+const STORAGE_KEY_AUTH = 'pltgu_workshop_auth';
+
+export interface StoredAuth {
+  user: KioskUser;
+  token: string;
+}
+
+export function getStoredAuth(): StoredAuth | null {
+  try {
+    const raw = sessionStorage.getItem(STORAGE_KEY_AUTH);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as StoredAuth;
+    if (!parsed?.user || !parsed?.token) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredAuth(user: KioskUser, token: string): void {
+  try {
+    sessionStorage.setItem(STORAGE_KEY_AUTH, JSON.stringify({ user, token }));
+  } catch {
+    // Ignore storage error
+  }
+}
+
+export function clearStoredAuth(): void {
+  try {
+    sessionStorage.removeItem(STORAGE_KEY_AUTH);
+    sessionStorage.removeItem('pltgu_kiosk_user');
+  } catch {
+    // Ignore storage error
+  }
+}
+
+export function getAuthToken(): string {
+  return getStoredAuth()?.token || '';
+}
 
 export function getPreferredPrintFormat(): PrintFormat {
   const saved = localStorage.getItem(STORAGE_KEY_FORMAT);
@@ -62,6 +101,10 @@ export function statusBadgeClasses(status: RequestStatus): string {
 
 export async function apiFetch<T>(url: string, options: Omit<RequestInit, 'body'> & { body?: unknown } = {}): Promise<T> {
   const headers = new Headers(options.headers);
+  const token = getAuthToken();
+  if (token && !headers.has('Authorization')) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
   let body: BodyInit | undefined;
 
   if (options.body !== undefined) {

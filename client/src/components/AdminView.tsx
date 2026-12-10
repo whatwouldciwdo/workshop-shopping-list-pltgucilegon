@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
-import { apiFetch, formatDateTime, statusBadgeClasses, statusLabel } from '../lib/api';
+import { apiFetch, formatDateTime, getAuthToken, statusBadgeClasses, statusLabel } from '../lib/api';
 import type { CatalogItem, ItemType, KioskUser, PrintFormat, RequestMode, ServerInfo, WorkshopRequest } from '../types';
 
 interface AdminViewProps {
   refreshSignal: number;
   preferredFormat: PrintFormat;
+  currentUser: KioskUser | null;
+  onAuthLogin: (user: KioskUser, token: string) => void;
+  onAuthLogout: () => void;
+  onGoKiosk: () => void;
   onChangePreferredFormat: (fmt: PrintFormat) => void;
   onOpenPrint: (req: WorkshopRequest) => void;
   onCatalogMutated: () => Promise<void>;
@@ -74,11 +78,21 @@ const USER_DEPARTMENTS = [
 export function AdminView({
   refreshSignal,
   preferredFormat,
+  currentUser,
+  onAuthLogin,
+  onAuthLogout,
+  onGoKiosk,
   onChangePreferredFormat,
   onOpenPrint,
   onCatalogMutated,
   showToast
 }: AdminViewProps) {
+  const isAdmin = currentUser?.role === 'ADMIN';
+  const [adminLoginNip, setAdminLoginNip] = useState('');
+  const [adminLoginPass, setAdminLoginPass] = useState('');
+  const [adminLoginError, setAdminLoginError] = useState<string | null>(null);
+  const [adminLoggingIn, setAdminLoggingIn] = useState(false);
+
   const [tab, setTab] = useState<'catalog' | 'history' | 'users' | 'network'>('catalog');
   const [items, setItems] = useState<CatalogItem[]>([]);
   const [requests, setRequests] = useState<WorkshopRequest[]>([]);
@@ -102,7 +116,9 @@ export function AdminView({
   const [detailRequest, setDetailRequest] = useState<WorkshopRequest | null>(null);
 
   const loadData = useCallback(async () => {
+    if (!isAdmin) return;
     setError(null);
+    setLoading(true);
     try {
       const [itemsRes, reqRes, usersRes, infoRes] = await Promise.all([
         apiFetch<{ items: CatalogItem[] }>('/api/items?includeInactive=1'),
@@ -119,11 +135,43 @@ export function AdminView({
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [isAdmin]);
 
   useEffect(() => {
-    loadData();
-  }, [loadData, refreshSignal]);
+    if (isAdmin) {
+      loadData();
+    }
+  }, [isAdmin, loadData, refreshSignal]);
+
+  async function handleAdminLoginSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!adminLoginNip.trim() || !adminLoginPass.trim()) {
+      setAdminLoginError('NIP / Username dan PIN / Password wajib diisi.');
+      return;
+    }
+    setAdminLoggingIn(true);
+    setAdminLoginError(null);
+    try {
+      const res = await apiFetch<{ user: KioskUser; token: string }>('/api/auth/login', {
+        method: 'POST',
+        body: { nip: adminLoginNip.trim(), password: adminLoginPass.trim() }
+      });
+      if (res.user.role !== 'ADMIN') {
+        setAdminLoginError(
+          `Akses ditolak. Akun "${res.user.name}" memiliki role ${res.user.role}, bukan ADMIN.`
+        );
+        return;
+      }
+      setAdminLoginNip('');
+      setAdminLoginPass('');
+      onAuthLogin(res.user, res.token);
+      showToast(`Login Admin berhasil. Selamat datang, ${res.user.name}.`, 'success');
+    } catch (err) {
+      setAdminLoginError(err instanceof Error ? err.message : 'Login Admin gagal.');
+    } finally {
+      setAdminLoggingIn(false);
+    }
+  }
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -300,9 +348,114 @@ export function AdminView({
     admin: `${window.location.origin}/#admin`
   };
 
+  if (!currentUser) {
+    return (
+      <div className="mx-auto flex min-h-[calc(100vh-160px)] max-w-[440px] flex-col justify-center py-4">
+        <div className="rounded-[26px] border border-line bg-white p-7 shadow-[0_12px_32px_rgba(34,32,38,0.08)]">
+          <div className="mb-5">
+            <h2 className="m-0 text-2xl font-bold tracking-[-0.02em] text-ink">Login Admin Workshop</h2>
+            <p className="mt-1.5 mb-0 text-[13px] text-ink-muted">
+              Halaman Admin hanya dapat diakses oleh akun dengan role <strong>ADMIN</strong>.
+            </p>
+          </div>
+
+          <form onSubmit={handleAdminLoginSubmit} className="flex flex-col gap-3.5" noValidate>
+            {adminLoginError && (
+              <div
+                role="alert"
+                className="rounded-xl border border-[#F3C2BF] bg-[#FCECEA] px-3.5 py-2.5 text-[13px] font-semibold text-[#A9332F]"
+              >
+                {adminLoginError}
+              </div>
+            )}
+
+            <div>
+              <label htmlFor="admin-login-nip" className="mb-1.5 block text-[13px] font-semibold text-ink">
+                NIP / Username Admin *
+              </label>
+              <input
+                id="admin-login-nip"
+                type="text"
+                autoComplete="username"
+                required
+                value={adminLoginNip}
+                onChange={(e) => setAdminLoginNip(e.target.value)}
+                placeholder="Masukkan username admin"
+                className="min-h-[48px] w-full rounded-xl border border-line bg-canvas px-3.5 py-2.5 text-[15px] text-ink focus:border-accent focus:bg-white"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="admin-login-pass" className="mb-1.5 block text-[13px] font-semibold text-ink">
+                PIN / Password *
+              </label>
+              <input
+                id="admin-login-pass"
+                type="password"
+                autoComplete="current-password"
+                required
+                value={adminLoginPass}
+                onChange={(e) => setAdminLoginPass(e.target.value)}
+                placeholder="Masukkan PIN atau Password"
+                className="min-h-[48px] w-full rounded-xl border border-line bg-canvas px-3.5 py-2.5 text-[15px] text-ink focus:border-accent focus:bg-white"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={adminLoggingIn}
+              className="mt-1 min-h-[52px] w-full rounded-full bg-ink px-6 text-[15px] font-bold text-white transition-colors hover:bg-[#35323C] disabled:opacity-50"
+            >
+              {adminLoggingIn ? 'Memverifikasi...' : 'Masuk ke Admin'}
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  if (currentUser.role !== 'ADMIN') {
+    return (
+      <div className="mx-auto flex min-h-[calc(100vh-160px)] max-w-[480px] flex-col justify-center py-4">
+        <div className="rounded-[26px] border border-line bg-white p-7 text-center shadow-[0_12px_32px_rgba(34,32,38,0.08)]">
+          <div className="mx-auto mb-4 grid h-14 w-14 place-items-center rounded-2xl bg-[#FCECEA] text-[#A9332F]">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <rect x="4" y="11" width="16" height="10" rx="2" stroke="currentColor" strokeWidth="2.2" />
+              <path d="M8 11V7a4 4 0 0 1 8 0v4" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
+            </svg>
+          </div>
+          <h2 className="m-0 text-xl font-bold text-ink">Akses Ditolak (Khusus Admin)</h2>
+          <p className="mt-2 text-sm leading-relaxed text-ink-muted">
+            Anda sedang masuk sebagai <strong>{currentUser.name}</strong> ({currentUser.nip}) dengan role{' '}
+            <strong>{currentUser.role}</strong>. Halaman ini hanya dapat dibuka oleh akun ber-role <strong>ADMIN</strong>.
+          </p>
+          <div className="mt-5 flex flex-wrap justify-center gap-2.5">
+            <button
+              type="button"
+              onClick={onGoKiosk}
+              className="min-h-[46px] rounded-xl border border-line bg-white px-4 text-sm font-semibold text-ink hover:bg-surface-muted"
+            >
+              Kembali ke Kiosk
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onAuthLogout();
+                showToast('Sesi ditutup. Silakan login menggunakan akun Admin.', 'info');
+              }}
+              className="min-h-[46px] rounded-xl bg-ink px-4 text-sm font-semibold text-white hover:bg-[#35323C]"
+            >
+              Keluar & Login sebagai Admin
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div>
-      <div className="mb-4 flex flex-wrap gap-2">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div className="inline-flex gap-1 rounded-[14px] bg-surface-muted p-1" role="tablist" aria-label="Menu Admin Workshop">
           {(
             [
@@ -327,6 +480,23 @@ export function AdminView({
               {t.label}
             </button>
           ))}
+        </div>
+
+        <div className="flex items-center gap-2">
+          <div className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-line bg-white px-3.5 text-sm">
+            <span className="font-bold text-ink">{currentUser.name}</span>
+            <span className="rounded-md bg-ink px-2 py-0.5 text-[11px] font-bold text-white">ADMIN</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              onAuthLogout();
+              showToast('Anda telah keluar dari sesi Admin.', 'info');
+            }}
+            className="min-h-[44px] rounded-xl border border-[#F3C2BF] bg-[#FCECEA] px-3.5 text-sm font-semibold text-[#A9332F] hover:bg-[#F9D8D6]"
+          >
+            Keluar
+          </button>
         </div>
       </div>
 
@@ -523,7 +693,7 @@ export function AdminView({
               </div>
 
               <a
-                href="/api/requests/export.csv"
+                href={`/api/requests/export.csv?token=${encodeURIComponent(getAuthToken())}`}
                 download
                 className="inline-flex min-h-[46px] items-center rounded-xl border border-line bg-white px-[18px] text-sm font-semibold text-ink no-underline hover:bg-surface-muted"
               >

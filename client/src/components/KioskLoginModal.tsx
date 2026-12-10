@@ -5,7 +5,7 @@ import type { KioskUser } from '../types';
 interface KioskLoginModalProps {
   open: boolean;
   onClose: () => void;
-  onLoginSuccess: (user: KioskUser) => void;
+  onLoginSuccess: (user: KioskUser, token: string) => void;
 }
 
 export function KioskLoginModal({ open, onClose, onLoginSuccess }: KioskLoginModalProps) {
@@ -41,13 +41,13 @@ export function KioskLoginModal({ open, onClose, onLoginSuccess }: KioskLoginMod
     setSubmitting(true);
     setError(null);
     try {
-      const res = await apiFetch<{ user: KioskUser }>('/api/auth/login', {
+      const res = await apiFetch<{ user: KioskUser; token: string }>('/api/auth/login', {
         method: 'POST',
         body: { nip: nip.trim(), password: password.trim() }
       });
       setNip('');
       setPassword('');
-      onLoginSuccess(res.user);
+      onLoginSuccess(res.user, res.token);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Login gagal. Periksa kembali NIP dan PIN Anda.');
     } finally {

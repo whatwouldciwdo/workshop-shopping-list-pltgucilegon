@@ -1,4 +1,5 @@
 require('dotenv').config();
+const crypto = require('crypto');
 const fs = require('fs');
 const http = require('http');
 const os = require('os');
@@ -6,6 +7,71 @@ const path = require('path');
 const express = require('express');
 const { Server } = require('socket.io');
 const db = require('./db');
+
+const AUTH_SECRET =
+  process.env.AUTH_SECRET ||
+  crypto.createHash('sha256').update(process.env.DATABASE_URL || 'pltgu-workshop-secret').digest('hex');
+const TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
+
+function signToken(user) {
+  const payload = {
+    id: user.id,
+    nip: user.nip,
+    role: user.role,
+    exp: Date.now() + TOKEN_TTL_MS
+  };
+  const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const sig = crypto.createHmac('sha256', AUTH_SECRET).update(body).digest('base64url');
+  return `${body}.${sig}`;
+}
+
+function verifyToken(token) {
+  if (!token || typeof token !== 'string' || !token.includes('.')) return null;
+  const [body, sig] = token.split('.');
+  const expected = crypto.createHmac('sha256', AUTH_SECRET).update(body).digest('base64url');
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  try {
+    const payload = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
+    if (!payload.exp || payload.exp < Date.now()) return null;
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
+function extractToken(req) {
+  const auth = req.headers.authorization || '';
+  if (auth.startsWith('Bearer ')) {
+    return auth.slice(7).trim();
+  }
+  if (typeof req.query.token === 'string' && req.query.token.trim()) {
+    return req.query.token.trim();
+  }
+  return '';
+}
+
+async function requireAdmin(req, res, next) {
+  const token = extractToken(req);
+  const payload = verifyToken(token);
+  if (!payload) {
+    return res.status(401).json({ error: 'Sesi login Admin diperlukan. Silakan login terlebih dahulu.' });
+  }
+  try {
+    const user = await db.getUserById(payload.id);
+    if (!user || !user.active) {
+      return res.status(401).json({ error: 'Akun tidak ditemukan atau sudah dinonaktifkan.' });
+    }
+    if (user.role !== 'ADMIN') {
+      return res.status(403).json({ error: 'Akses ditolak. Hanya akun dengan role ADMIN yang diizinkan.' });
+    }
+    req.authUser = user;
+    next();
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+}
 
 const app = express();
 const httpServer = http.createServer(app);
@@ -73,13 +139,30 @@ app.post('/api/auth/login', async (req, res) => {
     if (!user) {
       return res.status(401).json({ error: 'NIP / Username atau PIN / Password salah, atau akun tidak aktif.' });
     }
+    const token = signToken(user);
+    res.json({ user, token });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/auth/me', async (req, res) => {
+  const payload = verifyToken(extractToken(req));
+  if (!payload) {
+    return res.status(401).json({ error: 'Sesi tidak valid atau sudah berakhir.' });
+  }
+  try {
+    const user = await db.getUserById(payload.id);
+    if (!user || !user.active) {
+      return res.status(401).json({ error: 'Akun tidak aktif.' });
+    }
     res.json({ user });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-app.get('/api/users', async (req, res) => {
+app.get('/api/users', requireAdmin, async (req, res) => {
   try {
     const users = await db.listUsers({ q: req.query.q });
     res.json({ users });
@@ -88,7 +171,7 @@ app.get('/api/users', async (req, res) => {
   }
 });
 
-app.post('/api/users', async (req, res) => {
+app.post('/api/users', requireAdmin, async (req, res) => {
   const { nip, name, department, password } = req.body || {};
   if (!nip || !name || !department || !password) {
     return res.status(400).json({ error: 'NIP / Username, nama, bidang/tim, dan PIN / Password wajib diisi.' });
@@ -107,7 +190,7 @@ app.post('/api/users', async (req, res) => {
   }
 });
 
-app.put('/api/users/:id', async (req, res) => {
+app.put('/api/users/:id', requireAdmin, async (req, res) => {
   try {
     if (req.body?.password && String(req.body.password).trim().length < 4) {
       return res.status(400).json({ error: 'PIN / Password minimal 4 karakter.' });
@@ -125,7 +208,7 @@ app.put('/api/users/:id', async (req, res) => {
   }
 });
 
-app.delete('/api/users/:id', async (req, res) => {
+app.delete('/api/users/:id', requireAdmin, async (req, res) => {
   try {
     const deleted = await db.deleteUser(req.params.id);
     if (!deleted) {
@@ -151,7 +234,7 @@ app.get('/api/items', async (req, res) => {
   }
 });
 
-app.post('/api/items', async (req, res) => {
+app.post('/api/items', requireAdmin, async (req, res) => {
   const { code, name, type, category, rack_location, unit } = req.body || {};
   if (!code || !name || !type || !category || !rack_location || !unit) {
     return res.status(400).json({ error: 'Kode, nama, tipe, kategori, lokasi rak, dan satuan wajib diisi.' });
@@ -171,7 +254,7 @@ app.post('/api/items', async (req, res) => {
   }
 });
 
-app.put('/api/items/:id', async (req, res) => {
+app.put('/api/items/:id', requireAdmin, async (req, res) => {
   try {
     if (req.body.type && req.body.type !== 'TOOLS' && req.body.type !== 'MATERIAL') {
       return res.status(400).json({ error: 'Tipe harus TOOLS atau MATERIAL.' });
@@ -190,7 +273,7 @@ app.put('/api/items/:id', async (req, res) => {
   }
 });
 
-app.delete('/api/items/:id', async (req, res) => {
+app.delete('/api/items/:id', requireAdmin, async (req, res) => {
   try {
     const deleted = await db.deleteItem(req.params.id);
     if (!deleted) {
@@ -359,7 +442,7 @@ app.post('/api/loans/:requestItemId/verify-return', async (req, res) => {
   }
 });
 
-app.get('/api/requests/export.csv', async (req, res) => {
+app.get('/api/requests/export.csv', requireAdmin, async (req, res) => {
   try {
     const rows = await db.listRequests({
       mode: req.query.mode,

@@ -6,12 +6,16 @@ import { SideRail } from './components/SideRail';
 import { StandbyView } from './components/StandbyView';
 import {
   apiFetch,
+  clearStoredAuth,
   createWorkshopSocket,
   getPreferredPrintFormat,
-  setPreferredPrintFormat
+  getStoredAuth,
+  setPreferredPrintFormat,
+  setStoredAuth
 } from './lib/api';
 import type {
   CatalogItem,
+  KioskUser,
   PrintFormat,
   RouteKey,
   ServerInfo,
@@ -77,6 +81,7 @@ function playAlertTone() {
 
 export function App() {
   const [route, setRoute] = useState<RouteKey>(readRouteFromHash);
+  const [authUser, setAuthUser] = useState<KioskUser | null>(() => getStoredAuth()?.user || null);
   const [items, setItems] = useState<CatalogItem[]>([]);
   const [catalogLoading, setCatalogLoading] = useState(true);
   const [catalogError, setCatalogError] = useState<string | null>(null);
@@ -135,7 +140,25 @@ export function App() {
   useEffect(() => {
     loadCatalog();
     refreshStats();
+    if (getStoredAuth()) {
+      apiFetch<{ user: KioskUser }>('/api/auth/me')
+        .then((res) => setAuthUser(res.user))
+        .catch(() => {
+          clearStoredAuth();
+          setAuthUser(null);
+        });
+    }
   }, [loadCatalog, refreshStats]);
+
+  const handleAuthLogin = useCallback((user: KioskUser, token: string) => {
+    setStoredAuth(user, token);
+    setAuthUser(user);
+  }, []);
+
+  const handleAuthLogout = useCallback(() => {
+    clearStoredAuth();
+    setAuthUser(null);
+  }, []);
 
   useEffect(() => {
     const onHashChange = () => setRoute(readRouteFromHash());
@@ -276,6 +299,9 @@ export function App() {
                 preferredFormat={preferredFormat}
                 loansRefreshSignal={loansRefreshSignal}
                 activeLoansCount={activeLoansCount}
+                currentUser={authUser}
+                onAuthLogin={handleAuthLogin}
+                onAuthLogout={handleAuthLogout}
                 onReloadCatalog={loadCatalog}
                 onOpenPrint={handleOpenPrint}
                 onStatsUpdated={syncStats}
@@ -300,6 +326,10 @@ export function App() {
               <AdminView
                 refreshSignal={adminRefreshSignal}
                 preferredFormat={preferredFormat}
+                currentUser={authUser}
+                onAuthLogin={handleAuthLogin}
+                onAuthLogout={handleAuthLogout}
+                onGoKiosk={() => handleNavigate('kiosk')}
                 onChangePreferredFormat={handleChangePreferredFormat}
                 onOpenPrint={handleOpenPrint}
                 onCatalogMutated={loadCatalog}

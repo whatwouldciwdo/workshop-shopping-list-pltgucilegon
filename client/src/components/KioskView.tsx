@@ -5,17 +5,6 @@ import { ItemDetailModal } from './ItemDetailModal';
 import { KioskLoginModal } from './KioskLoginModal';
 import { SelfReturnPanel } from './SelfReturnPanel';
 
-const KIOSK_USER_STORAGE_KEY = 'pltgu_kiosk_user';
-
-function loadStoredUser(): KioskUser | null {
-  try {
-    const raw = sessionStorage.getItem(KIOSK_USER_STORAGE_KEY);
-    return raw ? (JSON.parse(raw) as KioskUser) : null;
-  } catch {
-    return null;
-  }
-}
-
 const DEPARTMENTS = [
   'Pemeliharaan Mekanik',
   'Pemeliharaan Listrik',
@@ -33,6 +22,9 @@ interface KioskViewProps {
   preferredFormat: 'THERMAL_80' | 'A4';
   loansRefreshSignal: number;
   activeLoansCount: number;
+  currentUser: KioskUser | null;
+  onAuthLogin: (user: KioskUser, token: string) => void;
+  onAuthLogout: () => void;
   onReloadCatalog: () => Promise<void>;
   onOpenPrint: (req: WorkshopRequest) => void;
   onStatsUpdated: (stats: WorkshopStats) => void;
@@ -70,20 +62,23 @@ export function KioskView({
   preferredFormat,
   loansRefreshSignal,
   activeLoansCount,
+  currentUser,
+  onAuthLogin,
+  onAuthLogout,
   onReloadCatalog,
   onOpenPrint,
   onStatsUpdated,
   showToast
 }: KioskViewProps) {
-  const [kioskUser, setKioskUser] = useState<KioskUser | null>(loadStoredUser);
+  const kioskUser = currentUser;
   const [loginModalOpen, setLoginModalOpen] = useState(false);
   const [kioskScreen, setKioskScreen] = useState<'HOME' | 'SHOPPING' | 'RETURN'>('HOME');
   const [typeFilter, setTypeFilter] = useState<'ALL' | ItemType>('ALL');
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [cart, setCart] = useState<Record<number, number>>({});
-  const [requesterName, setRequesterName] = useState(() => loadStoredUser()?.name || '');
-  const [department, setDepartment] = useState(() => loadStoredUser()?.department || DEPARTMENTS[0]);
+  const [requesterName, setRequesterName] = useState(() => currentUser?.name || '');
+  const [department, setDepartment] = useState(() => currentUser?.department || DEPARTMENTS[0]);
   const [workOrder, setWorkOrder] = useState('');
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -103,13 +98,8 @@ export function KioskView({
     setKioskScreen('SHOPPING');
   }
 
-  function handleLoginSuccess(user: KioskUser) {
-    setKioskUser(user);
-    try {
-      sessionStorage.setItem(KIOSK_USER_STORAGE_KEY, JSON.stringify(user));
-    } catch {
-      // Ignore storage error
-    }
+  function handleLoginSuccess(user: KioskUser, token: string) {
+    onAuthLogin(user, token);
     setRequesterName(user.name);
     setDepartment(user.department || DEPARTMENTS[0]);
     setLoginModalOpen(false);
@@ -118,12 +108,7 @@ export function KioskView({
   }
 
   function handleLogout() {
-    setKioskUser(null);
-    try {
-      sessionStorage.removeItem(KIOSK_USER_STORAGE_KEY);
-    } catch {
-      // Ignore storage error
-    }
+    onAuthLogout();
     setCart({});
     setRequesterName('');
     setWorkOrder('');
