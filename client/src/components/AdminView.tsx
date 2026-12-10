@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { apiFetch, formatDateTime, getAuthToken, statusBadgeClasses, statusLabel } from '../lib/api';
 import type { CatalogItem, ItemType, KioskUser, PrintFormat, RequestMode, ServerInfo, WorkshopRequest } from '../types';
+import { ReportsPanel } from './ReportsPanel';
 
 interface AdminViewProps {
   refreshSignal: number;
@@ -93,7 +94,7 @@ export function AdminView({
   const [adminLoginError, setAdminLoginError] = useState<string | null>(null);
   const [adminLoggingIn, setAdminLoggingIn] = useState(false);
 
-  const [tab, setTab] = useState<'catalog' | 'history' | 'users' | 'network'>('catalog');
+  const [tab, setTab] = useState<'catalog' | 'history' | 'reports' | 'users' | 'network'>('catalog');
   const [items, setItems] = useState<CatalogItem[]>([]);
   const [requests, setRequests] = useState<WorkshopRequest[]>([]);
   const [users, setUsers] = useState<KioskUser[]>([]);
@@ -461,6 +462,7 @@ export function AdminView({
             [
               { key: 'catalog', label: 'Katalog Tools & Material' },
               { key: 'history', label: 'Riwayat Transaksi' },
+              { key: 'reports', label: 'Laporan' },
               { key: 'users', label: `Kelola Pengguna (${users.length})` },
               { key: 'network', label: 'Jaringan LAN & Cetak' }
             ] as const
@@ -771,6 +773,8 @@ export function AdminView({
             </table>
           </div>
         </div>
+      ) : tab === 'reports' ? (
+        <ReportsPanel showToast={showToast} />
       ) : tab === 'users' ? (
         <div className="rounded-[22px] border border-line bg-white p-5 shadow-[0_2px_10px_rgba(34,32,38,0.03)]">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">

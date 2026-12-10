@@ -7,6 +7,7 @@ const path = require('path');
 const express = require('express');
 const { Server } = require('socket.io');
 const db = require('./db');
+const reports = require('./reports');
 
 const AUTH_SECRET =
   process.env.AUTH_SECRET ||
@@ -495,6 +496,95 @@ app.get('/api/requests/export.csv', requireAdmin, async (req, res) => {
       `attachment; filename="workshop-shopping-list-${new Date().toISOString().slice(0, 10)}.csv"`
     );
     res.send(csv);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Admin Reports endpoints (Preview + XLSX / DOCX / PDF export)
+function parseReportQuery(query, authUser) {
+  const fromRaw = String(query.from || '').trim();
+  const toRaw = String(query.to || '').trim();
+  let fromIso = '';
+  let toIso = '';
+
+  if (fromRaw) {
+    const d = fromRaw.length === 10 ? new Date(`${fromRaw}T00:00:00`) : new Date(fromRaw);
+    if (!Number.isNaN(d.getTime())) fromIso = d.toISOString();
+  }
+  if (toRaw) {
+    const d = toRaw.length === 10 ? new Date(`${toRaw}T23:59:59.999`) : new Date(toRaw);
+    if (!Number.isNaN(d.getTime())) toIso = d.toISOString();
+  }
+
+  const department = String(query.department || 'ALL').trim();
+  const mode = String(query.mode || 'ALL').trim();
+  const periodLabel =
+    String(query.label || '').trim() ||
+    (fromRaw && toRaw ? `${fromRaw} s/d ${toRaw}` : 'Semua Periode');
+
+  return {
+    filter: {
+      from: fromIso,
+      to: toIso,
+      department,
+      mode
+    },
+    meta: {
+      periodLabel,
+      departmentLabel: department === 'ALL' ? 'Semua Bidang' : department,
+      generatedAt: new Date().toISOString(),
+      generatedBy: authUser?.name || 'Admin Workshop'
+    },
+    slug: `${fromRaw || 'all'}-${toRaw || 'all'}`.replace(/[^a-zA-Z0-9_-]/g, '')
+  };
+}
+
+app.get('/api/reports/preview', requireAdmin, async (req, res) => {
+  try {
+    const { filter, meta } = parseReportQuery(req.query, req.authUser);
+    const report = await db.getReportData(filter);
+    res.json({ report, meta });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/reports/export', requireAdmin, async (req, res) => {
+  const format = String(req.query.format || 'xlsx').toLowerCase();
+  if (!['xlsx', 'docx', 'pdf'].includes(format)) {
+    return res.status(400).json({ error: 'Format laporan harus xlsx, docx, atau pdf.' });
+  }
+
+  try {
+    const { filter, meta, slug } = parseReportQuery(req.query, req.authUser);
+    const report = await db.getReportData(filter);
+    const baseName = `Laporan-Workshop-PLTGU-Cilegon-${slug}`;
+
+    if (format === 'xlsx') {
+      const buf = await reports.buildExcelBuffer(report, meta);
+      res.setHeader(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      );
+      res.setHeader('Content-Disposition', `attachment; filename="${baseName}.xlsx"`);
+      return res.send(buf);
+    }
+
+    if (format === 'docx') {
+      const buf = await reports.buildDocxBuffer(report, meta);
+      res.setHeader(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+      );
+      res.setHeader('Content-Disposition', `attachment; filename="${baseName}.docx"`);
+      return res.send(buf);
+    }
+
+    const buf = await reports.buildPdfBuffer(report, meta);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${baseName}.pdf"`);
+    return res.send(buf);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

@@ -1119,6 +1119,176 @@ async function deleteUser(id) {
   return rowCount > 0;
 }
 
+async function getReportData({ from, to, department, mode } = {}) {
+  const conditions = [];
+  const params = [];
+
+  if (from) {
+    params.push(from);
+    conditions.push(`created_at >= $${params.length}`);
+  }
+  if (to) {
+    params.push(to);
+    conditions.push(`created_at <= $${params.length}`);
+  }
+  if (department && department !== 'ALL') {
+    params.push(department);
+    conditions.push(`department = $${params.length}`);
+  }
+  if (mode && (mode === 'REQUEST' || mode === 'SELF_PICKUP')) {
+    params.push(mode);
+    conditions.push(`mode = $${params.length}`);
+  }
+
+  const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+  const { rows: reqRows } = await pool.query(
+    `SELECT * FROM requests ${where} ORDER BY created_at DESC, id DESC`,
+    params
+  );
+
+  let allItems = [];
+  if (reqRows.length > 0) {
+    const ids = reqRows.map((r) => r.id);
+    const itemsRes = await pool.query(
+      'SELECT * FROM request_items WHERE request_id = ANY($1::int[]) ORDER BY item_type ASC, rack_location ASC, id ASC',
+      [ids]
+    );
+    allItems = itemsRes.rows;
+  }
+
+  const itemsByReq = new Map();
+  for (const item of allItems) {
+    if (!itemsByReq.has(item.request_id)) itemsByReq.set(item.request_id, []);
+    itemsByReq.get(item.request_id).push(item);
+  }
+
+  const transactions = reqRows.map((r) => ({
+    ...r,
+    items: itemsByReq.get(r.id) || []
+  }));
+
+  const nowMs = Date.now();
+  const deptMap = new Map();
+  const topMap = new Map();
+  const loans = [];
+
+  let requestCount = 0;
+  let selfPickupCount = 0;
+  let completedCount = 0;
+  let cancelledCount = 0;
+  let totalQty = 0;
+  let toolsQty = 0;
+  let materialQty = 0;
+  let loansReturned = 0;
+  let loansActive = 0;
+  let loansOverdue = 0;
+  let loansDamagedOrLost = 0;
+
+  for (const r of transactions) {
+    if (r.mode === 'REQUEST') requestCount++;
+    else selfPickupCount++;
+
+    if (r.status === 'SELESAI' || r.status === 'DICETAK') completedCount++;
+    if (r.status === 'DIBATALKAN') cancelledCount++;
+
+    const isCancelled = r.status === 'DIBATALKAN';
+    if (!deptMap.has(r.department)) {
+      deptMap.set(r.department, {
+        department: r.department,
+        transactions: 0,
+        total_qty: 0,
+        tools_qty: 0,
+        material_qty: 0
+      });
+    }
+    const dEntry = deptMap.get(r.department);
+    dEntry.transactions += 1;
+
+    for (const it of r.items) {
+      if (!isCancelled) {
+        totalQty += it.qty;
+        dEntry.total_qty += it.qty;
+        if (it.item_type === 'TOOLS') {
+          toolsQty += it.qty;
+          dEntry.tools_qty += it.qty;
+        } else {
+          materialQty += it.qty;
+          dEntry.material_qty += it.qty;
+        }
+
+        const key = `${it.item_code}|${it.item_name}`;
+        if (!topMap.has(key)) {
+          topMap.set(key, {
+            item_code: it.item_code,
+            item_name: it.item_name,
+            item_type: it.item_type,
+            rack_location: it.rack_location,
+            unit: it.unit,
+            frequency: 0,
+            total_qty: 0
+          });
+        }
+        const tEntry = topMap.get(key);
+        tEntry.frequency += 1;
+        tEntry.total_qty += it.qty;
+
+        if (it.item_type === 'TOOLS') {
+          const enriched = enrichLoanRow(
+            {
+              ...it,
+              request_code: r.request_code,
+              mode: r.mode,
+              requester_name: r.requester_name,
+              department: r.department,
+              work_order: r.work_order,
+              request_status: r.status,
+              return_due_at: r.return_due_at || '',
+              borrowed_at: r.created_at
+            },
+            nowMs
+          );
+          loans.push(enriched);
+
+          if (enriched.return_status === 'DIKEMBALIKAN') loansReturned++;
+          else if (enriched.return_status === 'RUSAK' || enriched.return_status === 'HILANG') loansDamagedOrLost++;
+          else if (enriched.return_status === 'DIPINJAM' || enriched.return_status === 'MENUNGGU_VERIFIKASI') {
+            loansActive++;
+            if (enriched.is_overdue) loansOverdue++;
+          }
+        }
+      }
+    }
+  }
+
+  const byDepartment = Array.from(deptMap.values()).sort((a, b) => b.transactions - a.transactions);
+  const topItems = Array.from(topMap.values())
+    .sort((a, b) => b.total_qty - a.total_qty || b.frequency - a.frequency)
+    .slice(0, 10);
+
+  return {
+    summary: {
+      total_transactions: transactions.length,
+      request_count: requestCount,
+      self_pickup_count: selfPickupCount,
+      completed_count: completedCount,
+      cancelled_count: cancelledCount,
+      total_items_lines: allItems.length,
+      total_qty: totalQty,
+      tools_qty: toolsQty,
+      material_qty: materialQty,
+      loans_total: loans.length,
+      loans_returned: loansReturned,
+      loans_active: loansActive,
+      loans_overdue: loansOverdue,
+      loans_damaged_or_lost: loansDamagedOrLost
+    },
+    by_department: byDepartment,
+    top_items: topItems,
+    transactions,
+    loans
+  };
+}
+
 module.exports = {
   pool,
   initDb,
@@ -1143,5 +1313,6 @@ module.exports = {
   getToolLoanById,
   requestSelfReturn,
   verifyToolReturn,
-  getStats
+  getStats,
+  getReportData
 };

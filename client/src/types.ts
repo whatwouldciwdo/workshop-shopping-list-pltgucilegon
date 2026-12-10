@@ -123,6 +123,49 @@ export interface KioskUser {
   updated_at?: string;
 }
 
+export interface ReportSummary {
+  total_transactions: number;
+  request_count: number;
+  self_pickup_count: number;
+  completed_count: number;
+  cancelled_count: number;
+  total_items_lines: number;
+  total_qty: number;
+  tools_qty: number;
+  material_qty: number;
+  loans_total: number;
+  loans_returned: number;
+  loans_active: number;
+  loans_overdue: number;
+  loans_damaged_or_lost: number;
+}
+
+export interface ReportDepartmentRow {
+  department: string;
+  transactions: number;
+  total_qty: number;
+  tools_qty: number;
+  material_qty: number;
+}
+
+export interface ReportTopItemRow {
+  item_code: string;
+  item_name: string;
+  item_type: ItemType;
+  rack_location: string;
+  unit: string;
+  frequency: number;
+  total_qty: number;
+}
+
+export interface ReportData {
+  summary: ReportSummary;
+  by_department: ReportDepartmentRow[];
+  top_items: ReportTopItemRow[];
+  transactions: WorkshopRequest[];
+  loans: ToolLoan[];
+}
+
 export interface ToastItem {
   id: number;
   message: string;
