@@ -54,15 +54,14 @@ export function SideRail({ activeRoute, pendingCount, onNavigate, onToggleFullsc
       aria-label="Navigasi Layar Workshop"
       className="no-print fixed bottom-3 left-3 right-3 z-40 flex h-[68px] flex-row items-center justify-between rounded-[22px] bg-rail px-3.5 py-2 text-white shadow-[0_12px_32px_rgba(34,32,38,0.14)] md:sticky md:top-[18px] md:bottom-auto md:left-auto md:right-auto md:h-[calc(100vh-36px)] md:w-[78px] md:flex-col md:px-3 md:py-[18px]"
     >
-      <div className="hidden h-12 w-12 place-items-center text-white md:grid" title="Workshop PLTGU Cilegon">
-        <svg width="26" height="26" viewBox="0 0 28 28" fill="none" aria-hidden="true">
-          <path
-            d="M14 3V25M3 14H25M6.2 6.2L21.8 21.8M21.8 6.2L6.2 21.8"
-            stroke="currentColor"
-            strokeWidth="2.4"
-            strokeLinecap="round"
-          />
-        </svg>
+      <div className="hidden h-12 w-12 place-items-center md:grid" title="Workshop PLTGU Cilegon">
+        <img
+          src="/logo.png"
+          alt="Logo Workshop PLTGU Cilegon"
+          width={46}
+          height={46}
+          className="h-[46px] w-[46px] rounded-[12px] object-cover shadow-xs"
+        />
       </div>
 
       <nav className="flex w-full flex-row items-center justify-around gap-2 md:flex-col md:gap-3.5">

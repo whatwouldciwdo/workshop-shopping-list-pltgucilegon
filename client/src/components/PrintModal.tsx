@@ -59,9 +59,18 @@ function SlipDocument({ req, format }: { req: WorkshopRequest; format: PrintForm
     return (
       <div className="slip-a4">
         <div className="mb-3 flex items-start justify-between border-b-2 border-ink pb-2.5">
-          <div>
-            <p className="m-0 text-[15px] font-bold">PLTGU CILEGON - WORKSHOP SHOPPING LIST</p>
-            <div className="text-xs text-[#555555]">Dokumen Pengambilan Tools & Material Workshop</div>
+          <div className="flex items-center gap-3">
+            <img
+              src="/logo.png"
+              alt="Logo Workshop PLTGU Cilegon"
+              width={40}
+              height={40}
+              className="h-10 w-10 shrink-0 rounded-lg object-cover"
+            />
+            <div>
+              <p className="m-0 text-[15px] font-bold">PLTGU CILEGON - WORKSHOP SHOPPING LIST</p>
+              <div className="text-xs text-[#555555]">Dokumen Pengambilan Tools & Material Workshop</div>
+            </div>
           </div>
           <div className="text-right">
             <div className="tabular-nums text-[15px] font-bold">{req.request_code}</div>
@@ -116,7 +125,14 @@ function SlipDocument({ req, format }: { req: WorkshopRequest; format: PrintForm
 
   return (
     <div className="slip-thermal">
-      <div className="text-center">
+      <div className="flex flex-col items-center text-center">
+        <img
+          src="/logo.png"
+          alt="Logo Workshop PLTGU Cilegon"
+          width={36}
+          height={36}
+          className="mb-1.5 h-9 w-9 rounded-lg object-cover"
+        />
         <div className="text-[13px] font-bold">WORKSHOP PLTGU CILEGON</div>
         <div className="text-[11px]">SHOPPING LIST TOOLS & MATERIAL</div>
       </div>
