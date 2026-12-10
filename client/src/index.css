@@ -49,15 +49,15 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Diagonal Hatched Bar matching Zona Pro Reference */
+/* Diagonal Hatched Bar - PLTGU Energy Blue */
 .hatched-bar {
-  background-color: #36333D;
+  background-color: #0B63CE;
   background-image: repeating-linear-gradient(
     -45deg,
-    rgba(255, 255, 255, 0.24) 0,
-    rgba(255, 255, 255, 0.24) 2px,
+    rgba(255, 255, 255, 0.2) 0,
+    rgba(255, 255, 255, 0.2) 2px,
     transparent 2px,
-    transparent 6px
+    transparent 7px
   );
 }
 

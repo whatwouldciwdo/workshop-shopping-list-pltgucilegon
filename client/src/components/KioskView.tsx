@@ -621,18 +621,20 @@ export function KioskView({
                 {totalQty > 0 ? `${toolsPct}%` : 'Tools'}
               </div>
               <div
-                className="flex items-center justify-end overflow-hidden bg-white px-3 text-xs font-bold whitespace-nowrap text-ink transition-all duration-200"
+                className="flex items-center justify-end overflow-hidden bg-[#F5B800] px-3 text-xs font-bold whitespace-nowrap text-ink transition-all duration-200"
                 style={{ width: `${matPct}%` }}
               >
                 {totalQty > 0 ? `${matPct}%` : 'Material'}
               </div>
             </div>
             <div className="mt-1.5 flex justify-between text-xs text-[#C7C5D3]">
-              <span>
-                Tools: <strong className="tabular-nums">{toolsQty}</strong>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-full bg-[#0B63CE]" aria-hidden="true" />
+                Tools: <strong className="tabular-nums text-white">{toolsQty}</strong>
               </span>
-              <span>
-                Material: <strong className="tabular-nums">{materialQty}</strong>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-full bg-[#F5B800]" aria-hidden="true" />
+                Material: <strong className="tabular-nums text-white">{materialQty}</strong>
               </span>
             </div>
           </div>
