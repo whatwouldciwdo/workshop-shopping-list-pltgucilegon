@@ -18,7 +18,7 @@ WORKDIR /app
 RUN apk add --no-cache tzdata
 ENV TZ=Asia/Jakarta
 ENV NODE_ENV=production
-ENV PORT=3000
+ENV PORT=3131
 
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
@@ -27,6 +27,6 @@ COPY server ./server
 COPY --from=builder /app/dist ./dist
 COPY client/public/logo.png ./client/public/logo.png
 
-EXPOSE 3000
+EXPOSE 3131
 
 CMD ["node", "server/index.js"]
