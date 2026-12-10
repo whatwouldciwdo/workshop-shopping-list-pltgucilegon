@@ -1,4 +1,5 @@
 require('dotenv').config();
+const crypto = require('crypto');
 const { Client, Pool } = require('pg');
 
 const DATABASE_URL = process.env.DATABASE_URL;
@@ -110,9 +111,22 @@ async function initSchema() {
       returned_at TEXT DEFAULT ''
     );
 
+    CREATE TABLE IF NOT EXISTS users (
+      id SERIAL PRIMARY KEY,
+      nip TEXT NOT NULL UNIQUE,
+      name TEXT NOT NULL,
+      department TEXT NOT NULL,
+      role TEXT NOT NULL DEFAULT 'USER' CHECK (role IN ('USER', 'ADMIN')),
+      password_hash TEXT NOT NULL,
+      active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
     CREATE INDEX IF NOT EXISTS idx_items_type_active ON items(type, active);
     CREATE INDEX IF NOT EXISTS idx_requests_status_created ON requests(status, created_at);
     CREATE INDEX IF NOT EXISTS idx_request_items_req ON request_items(request_id);
+    CREATE INDEX IF NOT EXISTS idx_users_nip ON users(nip);
   `);
 
   // Idempotent migration guards
@@ -345,10 +359,67 @@ async function seedIfEmpty() {
   }
 }
 
+function hashPassword(plain) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(String(plain), salt, 64).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+function verifyPassword(plain, stored) {
+  if (!stored || !stored.includes(':')) return false;
+  const [salt, keyHex] = stored.split(':');
+  const derived = crypto.scryptSync(String(plain), salt, 64);
+  const keyBuf = Buffer.from(keyHex, 'hex');
+  if (derived.length !== keyBuf.length) return false;
+  return crypto.timingSafeEqual(derived, keyBuf);
+}
+
+async function seedUsersIfEmpty() {
+  const { rows } = await pool.query('SELECT COUNT(*)::int AS count FROM users');
+  if (rows[0].count > 0) return;
+
+  const ts = nowISO();
+  const starterUsers = [
+    {
+      nip: 'admin',
+      name: 'Admin Workshop',
+      department: 'Pemeliharaan Mekanik',
+      role: 'ADMIN',
+      password: '123456'
+    },
+    {
+      nip: 'teknisi1',
+      name: 'Teknisi Mekanik',
+      department: 'Pemeliharaan Mekanik',
+      role: 'USER',
+      password: '123456'
+    },
+    {
+      nip: 'teknisi2',
+      name: 'Teknisi Listrik',
+      department: 'Pemeliharaan Listrik',
+      role: 'USER',
+      password: '123456'
+    }
+  ];
+
+  for (const u of starterUsers) {
+    await pool.query(
+      `
+      INSERT INTO users (nip, name, department, role, password_hash, active, created_at, updated_at)
+      VALUES ($1, $2, $3, $4, $5, 1, $6, $6)
+      ON CONFLICT (nip) DO NOTHING
+    `,
+      [u.nip, u.name, u.department, u.role, hashPassword(u.password), ts]
+    );
+  }
+}
+
 async function initDb() {
   await ensureDatabaseExists();
   await initSchema();
   await seedIfEmpty();
+  await seedUsersIfEmpty();
 }
 
 async function closePool() {
@@ -942,10 +1013,122 @@ async function getStats() {
   };
 }
 
+function sanitizeUser(row) {
+  if (!row) return null;
+  const { password_hash, ...safe } = row;
+  return safe;
+}
+
+async function authenticateUser(nip, password) {
+  const cleanNip = String(nip || '').trim().toLowerCase();
+  if (!cleanNip || !password) return null;
+
+  const { rows } = await pool.query(
+    'SELECT * FROM users WHERE LOWER(nip) = $1 AND active = 1 LIMIT 1',
+    [cleanNip]
+  );
+  const user = rows[0];
+  if (!user) return null;
+  if (!verifyPassword(password, user.password_hash)) return null;
+  return sanitizeUser(user);
+}
+
+async function listUsers({ q } = {}) {
+  const params = [];
+  let where = '';
+  if (q && q.trim()) {
+    params.push(`%${q.trim().toLowerCase()}%`);
+    where = 'WHERE LOWER(nip) LIKE $1 OR LOWER(name) LIKE $1 OR LOWER(department) LIKE $1';
+  }
+  const { rows } = await pool.query(
+    `SELECT id, nip, name, department, role, active, created_at, updated_at FROM users ${where} ORDER BY role ASC, name ASC, id ASC`,
+    params
+  );
+  return rows;
+}
+
+async function getUserById(id) {
+  const { rows } = await pool.query(
+    'SELECT id, nip, name, department, role, active, created_at, updated_at FROM users WHERE id = $1',
+    [Number(id)]
+  );
+  return rows[0] || null;
+}
+
+async function createUser(payload) {
+  const ts = nowISO();
+  const { rows } = await pool.query(
+    `
+    INSERT INTO users (nip, name, department, role, password_hash, active, created_at, updated_at)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
+    RETURNING id, nip, name, department, role, active, created_at, updated_at
+  `,
+    [
+      String(payload.nip).trim(),
+      String(payload.name).trim(),
+      String(payload.department).trim(),
+      payload.role === 'ADMIN' ? 'ADMIN' : 'USER',
+      hashPassword(payload.password),
+      payload.active === 0 || payload.active === false ? 0 : 1,
+      ts
+    ]
+  );
+  return rows[0];
+}
+
+async function updateUser(id, payload) {
+  const { rows: existingRows } = await pool.query('SELECT * FROM users WHERE id = $1', [Number(id)]);
+  const existing = existingRows[0];
+  if (!existing) return null;
+
+  const ts = nowISO();
+  const nextPasswordHash =
+    payload.password && String(payload.password).trim()
+      ? hashPassword(String(payload.password).trim())
+      : existing.password_hash;
+
+  const { rows } = await pool.query(
+    `
+    UPDATE users
+    SET nip = $2,
+        name = $3,
+        department = $4,
+        role = $5,
+        password_hash = $6,
+        active = $7,
+        updated_at = $8
+    WHERE id = $1
+    RETURNING id, nip, name, department, role, active, created_at, updated_at
+  `,
+    [
+      Number(id),
+      payload.nip !== undefined ? String(payload.nip).trim() : existing.nip,
+      payload.name !== undefined ? String(payload.name).trim() : existing.name,
+      payload.department !== undefined ? String(payload.department).trim() : existing.department,
+      payload.role !== undefined ? (payload.role === 'ADMIN' ? 'ADMIN' : 'USER') : existing.role,
+      nextPasswordHash,
+      payload.active !== undefined ? (payload.active === 0 || payload.active === false ? 0 : 1) : existing.active,
+      ts
+    ]
+  );
+  return rows[0] || null;
+}
+
+async function deleteUser(id) {
+  const { rowCount } = await pool.query('DELETE FROM users WHERE id = $1', [Number(id)]);
+  return rowCount > 0;
+}
+
 module.exports = {
   pool,
   initDb,
   closePool,
+  authenticateUser,
+  listUsers,
+  getUserById,
+  createUser,
+  updateUser,
+  deleteUser,
   listItems,
   getItemById,
   createItem,

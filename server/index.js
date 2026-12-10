@@ -62,6 +62,81 @@ app.get('/api/info', async (req, res) => {
   }
 });
 
+// Auth & Users endpoints
+app.post('/api/auth/login', async (req, res) => {
+  const { nip, password } = req.body || {};
+  if (!nip || !String(nip).trim() || !password || !String(password).trim()) {
+    return res.status(400).json({ error: 'NIP / Username dan PIN / Password wajib diisi.' });
+  }
+  try {
+    const user = await db.authenticateUser(nip, password);
+    if (!user) {
+      return res.status(401).json({ error: 'NIP / Username atau PIN / Password salah, atau akun tidak aktif.' });
+    }
+    res.json({ user });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/users', async (req, res) => {
+  try {
+    const users = await db.listUsers({ q: req.query.q });
+    res.json({ users });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/users', async (req, res) => {
+  const { nip, name, department, password } = req.body || {};
+  if (!nip || !name || !department || !password) {
+    return res.status(400).json({ error: 'NIP / Username, nama, bidang/tim, dan PIN / Password wajib diisi.' });
+  }
+  if (String(password).trim().length < 4) {
+    return res.status(400).json({ error: 'PIN / Password minimal 4 karakter.' });
+  }
+  try {
+    const created = await db.createUser(req.body);
+    res.status(201).json({ user: created });
+  } catch (err) {
+    if (err.code === '23505') {
+      return res.status(409).json({ error: `NIP / Username "${String(nip).trim()}" sudah terdaftar.` });
+    }
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.put('/api/users/:id', async (req, res) => {
+  try {
+    if (req.body?.password && String(req.body.password).trim().length < 4) {
+      return res.status(400).json({ error: 'PIN / Password minimal 4 karakter.' });
+    }
+    const updated = await db.updateUser(req.params.id, req.body || {});
+    if (!updated) {
+      return res.status(404).json({ error: 'Pengguna tidak ditemukan.' });
+    }
+    res.json({ user: updated });
+  } catch (err) {
+    if (err.code === '23505') {
+      return res.status(409).json({ error: 'NIP / Username sudah digunakan pengguna lain.' });
+    }
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.delete('/api/users/:id', async (req, res) => {
+  try {
+    const deleted = await db.deleteUser(req.params.id);
+    if (!deleted) {
+      return res.status(404).json({ error: 'Pengguna tidak ditemukan.' });
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // Catalog endpoints
 app.get('/api/items', async (req, res) => {
   try {

@@ -112,6 +112,17 @@ export interface ServerInfo {
   stats: WorkshopStats;
 }
 
+export interface KioskUser {
+  id: number;
+  nip: string;
+  name: string;
+  department: string;
+  role: 'USER' | 'ADMIN';
+  active: number;
+  created_at?: string;
+  updated_at?: string;
+}
+
 export interface ToastItem {
   id: number;
   message: string;

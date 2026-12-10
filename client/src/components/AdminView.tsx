@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { apiFetch, formatDateTime, statusBadgeClasses, statusLabel } from '../lib/api';
-import type { CatalogItem, ItemType, PrintFormat, RequestMode, ServerInfo, WorkshopRequest } from '../types';
+import type { CatalogItem, ItemType, KioskUser, PrintFormat, RequestMode, ServerInfo, WorkshopRequest } from '../types';
 
 interface AdminViewProps {
   refreshSignal: number;
@@ -41,6 +41,36 @@ const EMPTY_FORM: ItemFormState = {
   active: true
 };
 
+interface UserFormState {
+  id: number | null;
+  nip: string;
+  name: string;
+  department: string;
+  role: 'USER' | 'ADMIN';
+  password: string;
+  active: boolean;
+}
+
+const EMPTY_USER_FORM: UserFormState = {
+  id: null,
+  nip: '',
+  name: '',
+  department: 'Pemeliharaan Mekanik',
+  role: 'USER',
+  password: '',
+  active: true
+};
+
+const USER_DEPARTMENTS = [
+  'Pemeliharaan Mekanik',
+  'Pemeliharaan Listrik',
+  'Pemeliharaan Kontrol & Instrumen',
+  'Operasi Unit',
+  'K3L & Lingkungan',
+  'Engineering & Reliability',
+  'Mitra / Kontraktor'
+];
+
 export function AdminView({
   refreshSignal,
   preferredFormat,
@@ -49,9 +79,10 @@ export function AdminView({
   onCatalogMutated,
   showToast
 }: AdminViewProps) {
-  const [tab, setTab] = useState<'catalog' | 'history' | 'network'>('catalog');
+  const [tab, setTab] = useState<'catalog' | 'history' | 'users' | 'network'>('catalog');
   const [items, setItems] = useState<CatalogItem[]>([]);
   const [requests, setRequests] = useState<WorkshopRequest[]>([]);
+  const [users, setUsers] = useState<KioskUser[]>([]);
   const [info, setInfo] = useState<ServerInfo | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -60,22 +91,28 @@ export function AdminView({
   const [catalogQuery, setCatalogQuery] = useState('');
   const [historyMode, setHistoryMode] = useState<'ALL' | RequestMode>('ALL');
   const [historyQuery, setHistoryQuery] = useState('');
+  const [userQuery, setUserQuery] = useState('');
 
   const [itemModalOpen, setItemModalOpen] = useState(false);
   const [formState, setFormState] = useState<ItemFormState>(EMPTY_FORM);
   const [savingItem, setSavingItem] = useState(false);
+  const [userModalOpen, setUserModalOpen] = useState(false);
+  const [userForm, setUserForm] = useState<UserFormState>(EMPTY_USER_FORM);
+  const [savingUser, setSavingUser] = useState(false);
   const [detailRequest, setDetailRequest] = useState<WorkshopRequest | null>(null);
 
   const loadData = useCallback(async () => {
     setError(null);
     try {
-      const [itemsRes, reqRes, infoRes] = await Promise.all([
+      const [itemsRes, reqRes, usersRes, infoRes] = await Promise.all([
         apiFetch<{ items: CatalogItem[] }>('/api/items?includeInactive=1'),
         apiFetch<{ requests: WorkshopRequest[] }>('/api/requests'),
+        apiFetch<{ users: KioskUser[] }>('/api/users'),
         apiFetch<ServerInfo>('/api/info')
       ]);
       setItems(itemsRes.items || []);
       setRequests(reqRes.requests || []);
+      setUsers(usersRes.users || []);
       setInfo(infoRes);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal memuat data admin.');
@@ -92,12 +129,72 @@ export function AdminView({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setItemModalOpen(false);
+        setUserModalOpen(false);
         setDetailRequest(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
+
+  function openAddUserModal() {
+    setUserForm(EMPTY_USER_FORM);
+    setUserModalOpen(true);
+  }
+
+  function openEditUserModal(u: KioskUser) {
+    setUserForm({
+      id: u.id,
+      nip: u.nip,
+      name: u.name,
+      department: u.department,
+      role: u.role,
+      password: '',
+      active: Boolean(u.active)
+    });
+    setUserModalOpen(true);
+  }
+
+  async function handleSaveUser(e: React.FormEvent) {
+    e.preventDefault();
+    setSavingUser(true);
+    try {
+      const payload: Record<string, unknown> = {
+        nip: userForm.nip.trim(),
+        name: userForm.name.trim(),
+        department: userForm.department.trim(),
+        role: userForm.role,
+        active: userForm.active ? 1 : 0
+      };
+      if (userForm.password.trim()) {
+        payload.password = userForm.password.trim();
+      }
+      if (userForm.id) {
+        await apiFetch(`/api/users/${userForm.id}`, { method: 'PUT', body: payload });
+        showToast('Data pengguna berhasil diperbarui.', 'success');
+      } else {
+        await apiFetch('/api/users', { method: 'POST', body: payload });
+        showToast('Pengguna baru berhasil ditambahkan.', 'success');
+      }
+      setUserModalOpen(false);
+      await loadData();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal menyimpan pengguna.', 'error');
+    } finally {
+      setSavingUser(false);
+    }
+  }
+
+  async function handleDeleteUser(u: KioskUser) {
+    if (!window.confirm(`Hapus pengguna "${u.name}" (${u.nip})?`)) return;
+    try {
+      await apiFetch(`/api/users/${u.id}`, { method: 'DELETE' });
+      showToast(`Pengguna ${u.nip} dihapus.`, 'success');
+      await loadData();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal menghapus pengguna.', 'error');
+    }
+  }
 
   function openAddModal() {
     setFormState(EMPTY_FORM);
@@ -211,6 +308,7 @@ export function AdminView({
             [
               { key: 'catalog', label: 'Katalog Tools & Material' },
               { key: 'history', label: 'Riwayat Transaksi' },
+              { key: 'users', label: `Kelola Pengguna (${users.length})` },
               { key: 'network', label: 'Jaringan LAN & Cetak' }
             ] as const
           ).map((t) => (
@@ -499,6 +597,111 @@ export function AdminView({
                     </tr>
                   ))
                 )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : tab === 'users' ? (
+        <div className="rounded-[22px] border border-line bg-white p-5 shadow-[0_2px_10px_rgba(34,32,38,0.03)]">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="m-0 text-lg font-bold">Daftar Akun Login Kiosk</h2>
+              <p className="mt-0.5 mb-0 text-[13px] text-ink-muted">
+                Kelola NIP / Username dan PIN untuk pemohon yang dapat mengakses Shopping List di layar Kiosk.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="relative min-w-[220px]">
+                <svg
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-ink-muted"
+                >
+                  <circle cx="11" cy="11" r="7" stroke="currentColor" strokeWidth="2" />
+                  <path d="M20 20L16.5 16.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                </svg>
+                <input
+                  type="search"
+                  value={userQuery}
+                  onChange={(e) => setUserQuery(e.target.value)}
+                  placeholder="Cari NIP, nama, atau bidang..."
+                  aria-label="Cari pengguna"
+                  className="h-[46px] w-full rounded-xl border border-line bg-surface-muted pr-3.5 pl-10 text-ink focus:border-accent focus:bg-white"
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={openAddUserModal}
+                className="min-h-[46px] rounded-xl bg-ink px-[18px] text-sm font-semibold text-white hover:bg-[#35323C]"
+              >
+                + Tambah Pengguna
+              </button>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-sm">
+              <thead>
+                <tr className="border-b border-line text-left text-xs font-bold text-ink-muted">
+                  <th className="px-3 py-3">NIP / Username</th>
+                  <th className="px-3 py-3">Nama Lengkap</th>
+                  <th className="px-3 py-3">Bidang / Tim</th>
+                  <th className="px-3 py-3">Role</th>
+                  <th className="px-3 py-3">Status</th>
+                  <th className="px-3 py-3">Aksi</th>
+                </tr>
+              </thead>
+              <tbody>
+                {users
+                  .filter((u) => {
+                    if (!userQuery.trim()) return true;
+                    const q = userQuery.trim().toLowerCase();
+                    return (
+                      u.nip.toLowerCase().includes(q) ||
+                      u.name.toLowerCase().includes(q) ||
+                      u.department.toLowerCase().includes(q)
+                    );
+                  })
+                  .map((u) => (
+                    <tr key={u.id} className="border-b border-line last:border-b-0">
+                      <td className="tabular-nums px-3 py-3 font-bold">{u.nip}</td>
+                      <td className="px-3 py-3 font-semibold">{u.name}</td>
+                      <td className="px-3 py-3">{u.department}</td>
+                      <td className="px-3 py-3">
+                        <span
+                          className={`inline-flex rounded-lg px-2.5 py-1 text-[11px] font-bold ${
+                            u.role === 'ADMIN' ? 'bg-ink text-white' : 'bg-accent-soft text-ink'
+                          }`}
+                        >
+                          {u.role}
+                        </span>
+                      </td>
+                      <td className="px-3 py-3">{u.active ? 'Aktif' : 'Nonaktif'}</td>
+                      <td className="px-3 py-3">
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openEditUserModal(u)}
+                            className="min-h-9 rounded-lg border border-line bg-white px-2.5 text-xs font-semibold text-ink hover:bg-surface-muted"
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteUser(u)}
+                            className="min-h-9 rounded-lg border border-line bg-white px-2.5 text-xs font-semibold text-ink hover:bg-surface-muted"
+                          >
+                            Hapus
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
               </tbody>
             </table>
           </div>
@@ -906,6 +1109,151 @@ export function AdminView({
                 Tutup
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Create / Edit User */}
+      {userModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="modal-user-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setUserModalOpen(false);
+          }}
+          className="no-print fixed inset-0 z-50 flex items-center justify-center bg-[#18161D]/55 p-5"
+        >
+          <div className="flex max-h-[92vh] w-full max-w-[520px] flex-col gap-4 overflow-y-auto rounded-[22px] bg-white p-6 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 id="modal-user-title" className="m-0 text-xl font-bold">
+                  {userForm.id ? `Edit Pengguna (${userForm.nip})` : 'Tambah Pengguna Kiosk'}
+                </h2>
+                <p className="mt-1 text-[13px] text-ink-muted">
+                  Akun ini digunakan untuk login sebelum memulai Shopping List.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setUserModalOpen(false)}
+                aria-label="Tutup form pengguna"
+                className="grid h-[42px] w-[42px] shrink-0 place-items-center rounded-[10px] border border-line bg-white text-ink hover:bg-surface-muted"
+              >
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="M6 6L18 18M18 6L6 18" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                </svg>
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveUser} className="flex flex-col gap-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="user-nip" className="mb-1 block text-[13px] font-semibold">
+                    NIP / Username *
+                  </label>
+                  <input
+                    id="user-nip"
+                    type="text"
+                    required
+                    value={userForm.nip}
+                    onChange={(e) => setUserForm({ ...userForm, nip: e.target.value })}
+                    placeholder="Mis. 891234 atau budi"
+                    className="min-h-[44px] w-full rounded-[10px] border border-line bg-canvas px-3 py-2 text-ink"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="user-role" className="mb-1 block text-[13px] font-semibold">
+                    Role *
+                  </label>
+                  <select
+                    id="user-role"
+                    value={userForm.role}
+                    onChange={(e) => setUserForm({ ...userForm, role: e.target.value as 'USER' | 'ADMIN' })}
+                    className="min-h-[44px] w-full rounded-[10px] border border-line bg-canvas px-3 py-2 text-ink"
+                  >
+                    <option value="USER">USER</option>
+                    <option value="ADMIN">ADMIN</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="user-name" className="mb-1 block text-[13px] font-semibold">
+                  Nama Lengkap *
+                </label>
+                <input
+                  id="user-name"
+                  type="text"
+                  required
+                  value={userForm.name}
+                  onChange={(e) => setUserForm({ ...userForm, name: e.target.value })}
+                  placeholder="Nama pegawai"
+                  className="min-h-[44px] w-full rounded-[10px] border border-line bg-canvas px-3 py-2 text-ink"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="user-dept" className="mb-1 block text-[13px] font-semibold">
+                  Bidang / Tim *
+                </label>
+                <select
+                  id="user-dept"
+                  value={userForm.department}
+                  onChange={(e) => setUserForm({ ...userForm, department: e.target.value })}
+                  className="min-h-[44px] w-full rounded-[10px] border border-line bg-canvas px-3 py-2 text-ink"
+                >
+                  {USER_DEPARTMENTS.map((d) => (
+                    <option key={d} value={d}>
+                      {d}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="user-password" className="mb-1 block text-[13px] font-semibold">
+                  {userForm.id ? 'PIN / Password Baru (kosongkan jika tidak diubah)' : 'PIN / Password *'}
+                </label>
+                <input
+                  id="user-password"
+                  type="password"
+                  required={!userForm.id}
+                  minLength={4}
+                  value={userForm.password}
+                  onChange={(e) => setUserForm({ ...userForm, password: e.target.value })}
+                  placeholder="Minimal 4 karakter"
+                  className="min-h-[44px] w-full rounded-[10px] border border-line bg-canvas px-3 py-2 text-ink"
+                />
+              </div>
+
+              <label className="inline-flex items-center gap-2.5 text-sm font-semibold">
+                <input
+                  type="checkbox"
+                  checked={userForm.active}
+                  onChange={(e) => setUserForm({ ...userForm, active: e.target.checked })}
+                  className="h-5 w-5 accent-accent"
+                />
+                <span>Akun Aktif (bisa login di Kiosk)</span>
+              </label>
+
+              <div className="flex justify-end gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setUserModalOpen(false)}
+                  className="min-h-[46px] rounded-xl border border-line bg-white px-[18px] text-sm font-semibold text-ink hover:bg-surface-muted"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingUser}
+                  className="min-h-[46px] rounded-xl bg-ink px-[18px] text-sm font-semibold text-white hover:bg-[#35323C] disabled:opacity-50"
+                >
+                  {savingUser ? 'Menyimpan...' : 'Simpan Pengguna'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

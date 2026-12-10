@@ -1,8 +1,20 @@
 import { useMemo, useRef, useState } from 'react';
 import { apiFetch } from '../lib/api';
-import type { CatalogItem, ItemType, RequestMode, WorkshopRequest, WorkshopStats } from '../types';
+import type { CatalogItem, ItemType, KioskUser, RequestMode, WorkshopRequest, WorkshopStats } from '../types';
 import { ItemDetailModal } from './ItemDetailModal';
+import { KioskLoginModal } from './KioskLoginModal';
 import { SelfReturnPanel } from './SelfReturnPanel';
+
+const KIOSK_USER_STORAGE_KEY = 'pltgu_kiosk_user';
+
+function loadStoredUser(): KioskUser | null {
+  try {
+    const raw = sessionStorage.getItem(KIOSK_USER_STORAGE_KEY);
+    return raw ? (JSON.parse(raw) as KioskUser) : null;
+  } catch {
+    return null;
+  }
+}
 
 const DEPARTMENTS = [
   'Pemeliharaan Mekanik',
@@ -63,13 +75,15 @@ export function KioskView({
   onStatsUpdated,
   showToast
 }: KioskViewProps) {
+  const [kioskUser, setKioskUser] = useState<KioskUser | null>(loadStoredUser);
+  const [loginModalOpen, setLoginModalOpen] = useState(false);
   const [kioskScreen, setKioskScreen] = useState<'HOME' | 'SHOPPING' | 'RETURN'>('HOME');
   const [typeFilter, setTypeFilter] = useState<'ALL' | ItemType>('ALL');
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [cart, setCart] = useState<Record<number, number>>({});
-  const [requesterName, setRequesterName] = useState('');
-  const [department, setDepartment] = useState(DEPARTMENTS[0]);
+  const [requesterName, setRequesterName] = useState(() => loadStoredUser()?.name || '');
+  const [department, setDepartment] = useState(() => loadStoredUser()?.department || DEPARTMENTS[0]);
   const [workOrder, setWorkOrder] = useState('');
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -78,6 +92,46 @@ export function KioskView({
   const [returnPreset, setReturnPreset] = useState<ReturnPreset>('TODAY_17');
   const [customReturnDate, setCustomReturnDate] = useState('');
   const nameInputRef = useRef<HTMLInputElement>(null);
+
+  function openShoppingWithGate() {
+    if (!kioskUser) {
+      setLoginModalOpen(true);
+      return;
+    }
+    setRequesterName(kioskUser.name);
+    setDepartment(kioskUser.department || DEPARTMENTS[0]);
+    setKioskScreen('SHOPPING');
+  }
+
+  function handleLoginSuccess(user: KioskUser) {
+    setKioskUser(user);
+    try {
+      sessionStorage.setItem(KIOSK_USER_STORAGE_KEY, JSON.stringify(user));
+    } catch {
+      // Ignore storage error
+    }
+    setRequesterName(user.name);
+    setDepartment(user.department || DEPARTMENTS[0]);
+    setLoginModalOpen(false);
+    setKioskScreen('SHOPPING');
+    showToast(`Login berhasil. Selamat datang, ${user.name}.`, 'success');
+  }
+
+  function handleLogout() {
+    setKioskUser(null);
+    try {
+      sessionStorage.removeItem(KIOSK_USER_STORAGE_KEY);
+    } catch {
+      // Ignore storage error
+    }
+    setCart({});
+    setRequesterName('');
+    setWorkOrder('');
+    setNotes('');
+    setSentRequest(null);
+    setKioskScreen('HOME');
+    showToast('Anda telah keluar dari sesi Kiosk.', 'info');
+  }
 
   const categories = useMemo(() => {
     const set = new Set<string>();
@@ -178,7 +232,7 @@ export function KioskView({
       });
 
       setCart({});
-      setRequesterName('');
+      setRequesterName(kioskUser?.name || '');
       setWorkOrder('');
       setNotes('');
       onStatsUpdated(res.stats);
@@ -203,7 +257,7 @@ export function KioskView({
     const matCount = items.filter((i) => i.type === 'MATERIAL').length;
 
     return (
-      <div className="mx-auto flex max-w-[980px] flex-col gap-6 py-2">
+      <div className="mx-auto flex min-h-[calc(100vh-140px)] max-w-[980px] flex-col justify-center gap-6 py-4">
         <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
           {/* Card 1: Shopping List */}
           <div className="flex min-h-[340px] flex-col justify-between gap-6 rounded-[26px] bg-ink p-7 text-white shadow-[0_16px_36px_rgba(34,32,38,0.14)]">
@@ -232,10 +286,10 @@ export function KioskView({
 
             <button
               type="button"
-              onClick={() => setKioskScreen('SHOPPING')}
+              onClick={openShoppingWithGate}
               className="min-h-[54px] w-full rounded-full bg-white px-6 text-[15px] font-bold text-ink transition-colors hover:bg-accent-soft"
             >
-              Mulai Shopping List
+              {kioskUser ? `Lanjut Shopping List (${kioskUser.name})` : 'Mulai Shopping List'}
             </button>
           </div>
 
@@ -274,21 +328,38 @@ export function KioskView({
             </button>
           </div>
         </div>
+
+        <KioskLoginModal
+          open={loginModalOpen}
+          onClose={() => setLoginModalOpen(false)}
+          onLoginSuccess={handleLoginSuccess}
+        />
       </div>
     );
   }
 
   if (kioskScreen === 'RETURN') {
     return (
-      <SelfReturnPanel
-        refreshSignal={loansRefreshSignal}
-        onBackHome={() => setKioskScreen('HOME')}
-        onGoShopping={() => setKioskScreen('SHOPPING')}
-        onStatsUpdated={onStatsUpdated}
-        showToast={showToast}
-      />
+      <>
+        <SelfReturnPanel
+          refreshSignal={loansRefreshSignal}
+          onBackHome={() => setKioskScreen('HOME')}
+          onGoShopping={openShoppingWithGate}
+          onStatsUpdated={onStatsUpdated}
+          showToast={showToast}
+        />
+        <KioskLoginModal
+          open={loginModalOpen}
+          onClose={() => setLoginModalOpen(false)}
+          onLoginSuccess={handleLoginSuccess}
+        />
+      </>
     );
   }
+
+  const departmentOptions = DEPARTMENTS.includes(department)
+    ? DEPARTMENTS
+    : [department, ...DEPARTMENTS];
 
   return (
     <>
@@ -309,6 +380,22 @@ export function KioskView({
           </svg>
           <span>Menu Awal</span>
         </button>
+
+        {kioskUser && (
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex min-h-[46px] items-center gap-2 rounded-xl border border-line bg-white px-3.5 text-sm">
+              <span className="font-bold text-ink">{kioskUser.name}</span>
+              <span className="tabular-nums text-xs text-ink-muted">({kioskUser.nip})</span>
+            </div>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="min-h-[46px] rounded-xl border border-[#F3C2BF] bg-[#FCECEA] px-3.5 text-sm font-semibold text-[#A9332F] hover:bg-[#F9D8D6]"
+            >
+              Keluar
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_390px]">
@@ -639,7 +726,7 @@ export function KioskView({
                 onChange={(e) => setDepartment(e.target.value)}
                 className="min-h-[44px] w-full rounded-[10px] border border-[#45414F] bg-[#2D2B33] px-3 py-2 text-sm text-white focus:border-accent-soft"
               >
-                {DEPARTMENTS.map((d) => (
+                {departmentOptions.map((d) => (
                   <option key={d} value={d}>
                     {d}
                   </option>
@@ -719,12 +806,13 @@ export function KioskView({
             <div className="mt-1.5 grid grid-cols-2 gap-2.5">
               <button
                 type="button"
-                disabled={submitting || cartLines.length === 0}
-                onClick={() => submitShoppingList('SELF_PICKUP')}
-                className="flex min-h-[52px] flex-col items-center justify-center rounded-xl border border-white bg-white px-3 py-2 text-[13px] leading-tight font-bold text-ink transition-colors hover:border-accent-soft hover:bg-accent-soft disabled:opacity-45"
+                disabled
+                title="Fitur Ambil Sendiri sementara dinonaktifkan"
+                aria-disabled="true"
+                className="flex min-h-[52px] flex-col items-center justify-center rounded-xl border border-white/40 bg-white/60 px-3 py-2 text-[13px] leading-tight font-bold text-ink opacity-45"
               >
                 <span>Ambil Sendiri</span>
-                <small className="text-[11px] font-medium opacity-85">Cetak Shopping List</small>
+                <small className="text-[11px] font-medium opacity-85">Sementara Nonaktif</small>
               </button>
 
               <button
@@ -805,6 +893,13 @@ export function KioskView({
                 className="min-h-[46px] rounded-xl border border-line bg-white px-[18px] text-sm font-semibold text-ink hover:bg-surface-muted"
               >
                 Cetak Salinan Slip
+              </button>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="min-h-[46px] rounded-xl border border-[#F3C2BF] bg-[#FCECEA] px-[18px] text-sm font-semibold text-[#A9332F] hover:bg-[#F9D8D6]"
+              >
+                Selesai & Keluar
               </button>
               <button
                 type="button"
